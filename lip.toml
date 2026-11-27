@@ -1,0 +1,22 @@
+format = 4
+id = "github.com/sh-ayu/GuiScaleUnlocker"
+version = "1.0.0"
+
+[info]
+name = "GuiScaleUnlocker"
+description = "Unlocks Minecraft Bedrock UI scale below the vanilla 60% minimum with live config reload, ModMenuBE support, and local commands."
+tags = ["visual", "utility"]
+logo = "https://raw.githubusercontent.com/sh-ayu/GuiScaleUnlocker/main/assets/icon.png"
+
+[[variants.""]]
+side = "client"
+platform = "win-x64"
+preserve = ["mods/GuiScaleUnlocker/config/"]
+
+[variants."".deps]
+"github.com/LiteLDev/LeviLamina#client" = "26.60.*"
+
+[[variants."".assets]]
+type = "zip"
+urls = ["https://{{id}}/releases/download/v{{version}}/GuiScaleUnlocker-client-windows-x64.zip"]
+place = [{ src = "GuiScaleUnlocker/", dest = "mods/GuiScaleUnlocker/" }]

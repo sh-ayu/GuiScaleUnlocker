@@ -1,0 +1,83 @@
+{
+  "$schema": "https://raw.githubusercontent.com/AFAlimru/ModMenuBE/main/schema/modmenu.schema.json",
+  "authors": [
+    "sh-ayu"
+  ],
+  "license": "MIT",
+  "icon": "icon.png",
+  "badges": [
+    "client"
+  ],
+  "lip": "github.com/sh-ayu/GuiScaleUnlocker",
+  "links": {
+    "source": "https://github.com/sh-ayu/GuiScaleUnlocker"
+  },
+  "config": {
+    "files": [
+      {
+        "path": "config/config.json",
+        "hidden": [
+          "version"
+        ],
+        "listedOnly": true,
+        "restartRequired": false,
+        "sections": [
+          {
+            "title": {
+              "en_US": "UI Scale",
+              "ja_JP": "UIサイズ"
+            },
+            "options": [
+              {
+                "key": "enabled",
+                "label": {
+                  "en_US": "Enabled",
+                  "ja_JP": "有効"
+                }
+              },
+              {
+                "key": "scalePercent",
+                "label": {
+                  "en_US": "UI scale",
+                  "ja_JP": "UIの大きさ"
+                },
+                "description": {
+                  "en_US": "Percentage relative to vanilla 100% scale (default 40%).",
+                  "ja_JP": "バニラの100%基準に対するUIサイズ（初期値40%）"
+                },
+                "min": 20,
+                "max": 100,
+                "step": 5,
+                "format": "%d%%"
+              },
+              {
+                "key": "snapToInteger",
+                "label": {
+                  "en_US": "Snap to integer scale",
+                  "ja_JP": "整数スケールに揃える"
+                },
+                "description": {
+                  "en_US": "Rounds the resulting scale to an integer for crisp pixel alignment.",
+                  "ja_JP": "ドットのにじみを防ぐため整数倍率に丸めます"
+                }
+              },
+              {
+                "key": "showMessages",
+                "label": {
+                  "en_US": "Show chat messages",
+                  "ja_JP": "チャット通知を表示"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "commands": [
+    "guiscale status",
+    "guiscale toggle",
+    "guiscale reset",
+    "guiscale reload"
+  ]
+}
