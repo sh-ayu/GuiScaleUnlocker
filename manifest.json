@@ -1,7 +1,7 @@
 {
   "name": "GuiScaleUnlocker",
   "entry": "GuiScaleUnlocker.dll",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "native",
   "platform": "client",
   "description": "Unlocks Minecraft Bedrock UI scale below the vanilla 60% minimum."

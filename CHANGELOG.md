@@ -2,6 +2,13 @@
 
 All notable changes to **GuiScaleUnlocker for LeviLamina** are documented in this file.
 
+## [1.0.1] - 2026-11-29
+
+### Fixed
+- **No hitch when changing settings by command**: `.guiscale` / `.gs` commands no longer write `config.json` on the game's packet thread. The save runs on the background worker, and a pending save is still written when the mod is disabled.
+- **Command changes are not undone by hot-reload**: The ~500 ms config watcher no longer reloads the old file over a setting you just changed by command before it is saved.
+- **Long chat lines are skipped early**: Chat lines starting with `.` or `/` that are longer than 128 characters are ignored right away instead of being parsed as a command.
+
 ## [1.0.0] - 2026-11-27
 
 Initial public release for **Minecraft: Bedrock Edition 1.26.60.5 / LeviLamina Client 26.60.x**.
