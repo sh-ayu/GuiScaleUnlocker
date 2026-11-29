@@ -84,7 +84,7 @@ public:
 
 private:
     bool reload(bool force);
-    bool saveConfigLocked();
+    bool saveConfig(ConfigData const& config);
     void watch(std::stop_token stop);
 
     std::shared_ptr<ll::mod::NativeMod> mSelf;
@@ -98,6 +98,7 @@ private:
     ScaleCalculation            mLastScale{};
     bool                        mRunning         = false;
     bool                        mRefreshPending  = false;
+    bool                        mSaveRequested   = false;
     bool                        mReloadRequested = false;
     std::optional<bool>         mReloadResult;
     std::optional<std::string>  mPendingMessage;
@@ -178,16 +179,19 @@ bool Mod::load() {
     return true;
 }
 
-bool Mod::saveConfigLocked() {
+bool Mod::saveConfig(ConfigData const& config) {
     try {
         std::filesystem::create_directories(mConfigPath.parent_path());
-        std::string const serialized = Json(mConfig).dump(4) + '\n';
+        std::string const serialized = Json(config).dump(4) + '\n';
         std::ofstream     out(mConfigPath, std::ios::binary | std::ios::trunc);
         out.exceptions(std::ios::failbit | std::ios::badbit);
         out.write(serialized.data(), static_cast<std::streamsize>(serialized.size()));
         out.close();
-        mLastConfig      = serialized;
-        mLastConfigValid = true;
+        {
+            std::lock_guard lock(mMutex);
+            mLastConfig      = serialized;
+            mLastConfigValid = true;
+        }
         return true;
     } catch (std::exception const& error) {
         mSelf->getLogger().warn("Unable to save config.json: {}", error.what());
@@ -225,6 +229,7 @@ bool Mod::reload(bool force) {
         bool changed = force;
         {
             std::lock_guard lock(mMutex);
+            if (!force && mSaveRequested) return true;
             mLastConfig      = std::move(contents);
             mLastConfigValid = true;
             if (mConfig.enabled != config.enabled || mConfig.scalePercent != config.scalePercent
@@ -300,6 +305,19 @@ bool Mod::disable() {
     mWorker.request_stop();
     if (mWorker.joinable()) mWorker.join();
 
+    bool       savePending = false;
+    ConfigData configToSave{};
+    {
+        std::lock_guard lock(mMutex);
+        savePending = std::exchange(mSaveRequested, false);
+        if (savePending) {
+            configToSave = mConfig;
+        }
+    }
+    if (savePending) {
+        saveConfig(configToSave);
+    }
+
     bool const cmdOk   = CommandHook::unhook();
     bool const frameOk = FrameHook::unhook();
     bool const scaleOk = GuiScaleHook::unhook();
@@ -314,15 +332,26 @@ void Mod::watch(std::stop_token stop) {
     try {
         std::optional<Clock::time_point> nextPoll;
         while (!stop.stop_requested()) {
-            auto const now = Clock::now();
+            auto const now             = Clock::now();
+            bool       saveRequested   = false;
             bool       reloadRequested = false;
+            ConfigData configToSave{};
             {
                 std::lock_guard lock(mMutex);
+                saveRequested   = std::exchange(mSaveRequested, false);
                 reloadRequested = std::exchange(mReloadRequested, false);
+                if (saveRequested) {
+                    configToSave = mConfig;
+                }
             }
 
-            if (reloadRequested || !nextPoll || now >= *nextPoll) {
-                nextPoll = now + 500ms;
+            if (saveRequested) {
+                saveConfig(configToSave);
+                nextPoll = Clock::now() + 500ms;
+            }
+
+            if (reloadRequested || (!saveRequested && (!nextPoll || now >= *nextPoll))) {
+                nextPoll = Clock::now() + 500ms;
                 bool const ok = reload(reloadRequested);
                 if (reloadRequested) {
                     std::lock_guard lock(mMutex);
@@ -331,7 +360,7 @@ void Mod::watch(std::stop_token stop) {
             }
 
             std::unique_lock lock(mMutex);
-            mWorkerWake.wait_for(lock, stop, 100ms, [this] { return mReloadRequested; });
+            mWorkerWake.wait_for(lock, stop, 100ms, [this] { return mSaveRequested || mReloadRequested; });
         }
     } catch (std::exception const& error) {
         mSelf->getLogger().error("GuiScaleUnlocker worker stopped: {}", error.what());
@@ -428,6 +457,7 @@ bool Mod::handlePacket(Packet const& packet) {
     if (command.kind == CommandKind::NotOurs) return false;
 
     std::string message;
+    bool        save = false;
     {
         std::lock_guard lock(mMutex);
         if (!mRunning) return false;
@@ -448,7 +478,7 @@ bool Mod::handlePacket(Packet const& packet) {
         case CommandKind::SetPercent: {
             mConfig.enabled      = true;
             mConfig.scalePercent = clampPercent(*command.percent);
-            saveConfigLocked();
+            save = true;
             mRefreshPending = true;
             if (mConfig.showMessages) {
                 message = fmt::format("UI scale set to {}%.", mConfig.scalePercent);
@@ -463,7 +493,7 @@ bool Mod::handlePacket(Packet const& packet) {
             } else {
                 mConfig.enabled = (command.kind == CommandKind::On);
             }
-            saveConfigLocked();
+            save = true;
             mRefreshPending = true;
             if (mConfig.showMessages) {
                 message = mConfig.enabled
@@ -480,7 +510,7 @@ bool Mod::handlePacket(Packet const& packet) {
             } else {
                 mConfig.snapToInteger = (command.kind == CommandKind::SnapOn);
             }
-            saveConfigLocked();
+            save = true;
             mRefreshPending = true;
             if (mConfig.showMessages) {
                 message = std::string("Integer snap ") + (mConfig.snapToInteger ? "ON." : "OFF.");
@@ -491,7 +521,7 @@ bool Mod::handlePacket(Packet const& packet) {
             mConfig.enabled       = true;
             mConfig.scalePercent  = kDefaultPercent;
             mConfig.snapToInteger = false;
-            saveConfigLocked();
+            save = true;
             mRefreshPending = true;
             if (mConfig.showMessages) {
                 message = fmt::format("Reset to {}%.", kDefaultPercent);
@@ -499,7 +529,6 @@ bool Mod::handlePacket(Packet const& packet) {
             break;
         case CommandKind::Reload:
             mReloadRequested = true;
-            mWorkerWake.notify_one();
             break;
         case CommandKind::Help:
             message = ".guiscale <10-100> | status | on | off | toggle | snap [on|off] | reset | reload";
@@ -508,6 +537,14 @@ bool Mod::handlePacket(Packet const& packet) {
             message = command.error;
             break;
         }
+
+        if (save) {
+            mSaveRequested = true;
+        }
+    }
+
+    if (save || command.kind == CommandKind::Reload) {
+        mWorkerWake.notify_one();
     }
 
     if (!message.empty()) {

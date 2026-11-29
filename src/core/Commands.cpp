@@ -23,6 +23,9 @@ std::string_view trim(std::string_view s) {
     return s;
 }
 
+// Commands are short; bail out before tokenizing long server chat messages.
+constexpr std::size_t kMaxCommandLength = 128;
+
 std::vector<std::string> splitWords(std::string_view s) {
     std::vector<std::string> out;
     std::string              cur;
@@ -31,6 +34,7 @@ std::vector<std::string> splitWords(std::string_view s) {
             if (!cur.empty()) {
                 out.push_back(lower(cur));
                 cur.clear();
+                if (out.size() > 3) return out;
             }
         } else {
             cur.push_back(c);
@@ -58,6 +62,7 @@ std::optional<int> parsePercentToken(std::string_view token) {
 ParsedCommand parseCommand(std::string_view text) {
     text = trim(text);
     if (text.empty() || (text.front() != '.' && text.front() != '/')) return {};
+    if (text.size() > kMaxCommandLength) return {};
     text.remove_prefix(1);
 
     auto const words = splitWords(text);

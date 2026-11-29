@@ -67,10 +67,12 @@ void testScaleCalculation2560x1369() {
     auto const c50Snap = gsu::computeTargetScale(3.0f, -2, cfg);
     CHECK(near(c50Snap.appliedScale, 3.0f));
 
-    // Disabled -> returns vanilla scale unchanged.
+    // Disabled -> returns vanilla scale unchanged (even when snapToInteger is true).
     cfg.enabled = false;
     auto const cOff = gsu::computeTargetScale(3.0f, -2, cfg);
     CHECK(near(cOff.appliedScale, 3.0f));
+    auto const cOffFrac = gsu::computeTargetScale(2.5f, -2, cfg);
+    CHECK(near(cOffFrac.appliedScale, 2.5f));
 }
 
 void testScaleCalculation1080pAndClamp() {
@@ -119,6 +121,9 @@ void testCommands() {
     CHECK(gsu::parseCommand(".guiscale reset").kind == gsu::CommandKind::Reset);
     CHECK(gsu::parseCommand(".guiscale reload").kind == gsu::CommandKind::Reload);
     CHECK(gsu::parseCommand(".guiscale help").kind == gsu::CommandKind::Help);
+
+    CHECK(gsu::parseCommand(".guiscale a b c d").kind == gsu::CommandKind::Invalid);
+    CHECK(gsu::parseCommand("." + std::string(200, 'a')).kind == gsu::CommandKind::NotOurs);
 }
 
 } // namespace
