@@ -2,6 +2,12 @@
 
 All notable changes to **GuiScaleUnlocker for LeviLamina** are documented in this file.
 
+## [1.0.2] - 2026-12-14
+
+### Fixed
+
+- Fix `lip install`: depend on `github.com/LiteLDev/LeviLamina` with a version range instead of the removed `#client` variant / an exact version. No code changes; the DLL is the same as in v1.0.1.
+
 ## [1.0.1] - 2026-11-29
 
 ### Fixed
