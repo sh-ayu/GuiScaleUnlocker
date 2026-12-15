@@ -1,9 +1,11 @@
 #include "core/Commands.hpp"
 #include "core/Config.hpp"
+#include "core/ConfigJson.hpp"
 
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <stdexcept>
 
 namespace {
 
@@ -126,6 +128,108 @@ void testCommands() {
     CHECK(gsu::parseCommand("." + std::string(200, 'a')).kind == gsu::CommandKind::NotOurs);
 }
 
+void testConfigJsonFloatNormalization() {
+    // ModMenuBE sliders may save integer fields as JSON floats (e.g. 40.0, 50.0).
+    auto const cFloat = gsu::parseConfigJson(R"({
+        "version": 1.0,
+        "enabled": true,
+        "scalePercent": 40.0,
+        "snapToInteger": true,
+        "showMessages": false
+    })");
+    CHECK(cFloat.version == 1);
+    CHECK(cFloat.enabled);
+    CHECK(cFloat.scalePercent == 40);
+    CHECK(cFloat.snapToInteger);
+    CHECK(!cFloat.showMessages);
+
+    // Non-integer finite float rounds to nearest integer, then clamps via sanitize().
+    auto const cRounded = gsu::parseConfigJson(R"({"scalePercent": 49.6})");
+    CHECK(cRounded.scalePercent == 50);
+
+    auto const cClampedLow = gsu::parseConfigJson(R"({"scalePercent": 2.4})");
+    CHECK(cClampedLow.scalePercent == gsu::kMinPercent);
+
+    auto const cClampedHigh = gsu::parseConfigJson(R"({"scalePercent": 150.0})");
+    CHECK(cClampedHigh.scalePercent == gsu::kMaxPercent);
+
+    // Partial/legacy config with extra unknown keys preserves backward compatibility.
+    auto const cPartial = gsu::parseConfigJson(R"({"scalePercent": 35, "futureField": "ignored"})");
+    CHECK(cPartial.version == 1);
+    CHECK(cPartial.enabled);
+    CHECK(cPartial.scalePercent == 35);
+    CHECK(!cPartial.snapToInteger);
+    CHECK(cPartial.showMessages);
+
+    // Reject invalid types and out-of-range numbers.
+    auto expectThrows = [](std::string_view text) {
+        try {
+            (void)gsu::parseConfigJson(text);
+            return false;
+        } catch (std::exception const&) {
+            return true;
+        }
+    };
+    CHECK(expectThrows(R"({"scalePercent": "40"})"));
+    CHECK(expectThrows(R"({"scalePercent": true})"));
+    CHECK(expectThrows(R"({"scalePercent": null})"));
+    CHECK(expectThrows(R"({"scalePercent": 1e30})"));
+    CHECK(expectThrows(R"({"scalePercent": -1e30})"));
+    CHECK(expectThrows(R"({"enabled": 1})"));
+    CHECK(expectThrows(R"([1, 2, 3])"));
+}
+
+void testConfigReloadTrackerDeduplicatesInvalid() {
+    gsu::ConfigReloadTracker tracker;
+    int                      parseAttempts = 0;
+    int                      warnCount     = 0;
+    gsu::ConfigData          active{};
+
+    auto simulateReload = [&](std::string const& contents, bool force) {
+        if (auto cached = tracker.begin(contents, force)) {
+            return *cached;
+        }
+        ++parseAttempts;
+        try {
+            active = gsu::parseConfigJson(contents);
+            tracker.markValid();
+            return true;
+        } catch (std::exception const&) {
+            ++warnCount;
+            return false;
+        }
+    };
+
+    // Initial broken config: parses once and warns once.
+    std::string const broken = R"({"scalePercent": )";
+    CHECK(!simulateReload(broken, true));
+    CHECK(parseAttempts == 1);
+    CHECK(warnCount == 1);
+
+    // Repeated 500ms polls with unchanged broken content: no re-parse, no duplicate warnings.
+    CHECK(!simulateReload(broken, false));
+    CHECK(!simulateReload(broken, false));
+    CHECK(!simulateReload(broken, false));
+    CHECK(parseAttempts == 1);
+    CHECK(warnCount == 1);
+
+    // Explicit force reload (.guiscale reload) still re-attempts and warns once more.
+    CHECK(!simulateReload(broken, true));
+    CHECK(parseAttempts == 2);
+    CHECK(warnCount == 2);
+
+    // Fixing the file (even with ModMenuBE float value 55.0) triggers reload and succeeds.
+    std::string const fixed = R"({"scalePercent": 55.0, "enabled": true})";
+    CHECK(simulateReload(fixed, false));
+    CHECK(parseAttempts == 3);
+    CHECK(warnCount == 2);
+    CHECK(active.scalePercent == 55);
+
+    // Subsequent polls with unchanged valid content skip re-parsing and return true.
+    CHECK(simulateReload(fixed, false));
+    CHECK(parseAttempts == 3);
+}
+
 } // namespace
 
 int main() {
@@ -133,6 +237,8 @@ int main() {
     testScaleCalculation2560x1369();
     testScaleCalculation1080pAndClamp();
     testCommands();
+    testConfigJsonFloatNormalization();
+    testConfigReloadTrackerDeduplicatesInvalid();
 
     if (failures > 0) {
         std::cerr << failures << " test(s) failed.\n";

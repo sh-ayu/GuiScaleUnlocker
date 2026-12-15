@@ -8,9 +8,11 @@ option("with_mod")
     set_description("Build the Windows LeviLamina client mod")
 option_end()
 
+add_requires("nlohmann_json v3.12.0")
+
 if has_config("with_mod") then
     add_requires("levilamina 26.60.8", {configs = {target_type = "client"}})
-    add_requires("levibuildscript 0.6.2", "nlohmann_json v3.12.0")
+    add_requires("levibuildscript 0.6.2")
 
     target("GuiScaleUnlocker")
         set_kind("shared")
@@ -48,4 +50,5 @@ target("guiscale_tests")
     end
     add_includedirs("src")
     add_files("src/core/*.cpp", "tests/CoreTests.cpp")
+    add_packages("nlohmann_json")
 target_end()

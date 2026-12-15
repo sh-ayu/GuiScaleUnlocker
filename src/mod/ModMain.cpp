@@ -2,6 +2,7 @@
 
 #include "core/Commands.hpp"
 #include "core/Config.hpp"
+#include "core/ConfigJson.hpp"
 
 #include <ll/api/memory/Hook.h>
 #include <ll/api/mod/NativeMod.h>
@@ -33,34 +34,10 @@
 
 namespace gsu {
 
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ConfigData, version, enabled, scalePercent, snapToInteger, showMessages)
-
 namespace {
 using namespace std::chrono_literals;
 using Json  = nlohmann::json;
 using Clock = std::chrono::steady_clock;
-
-void requireConfigTypes(Json const& value, Json const& defaults) {
-    if (defaults.is_object()) {
-        if (!value.is_object()) throw std::runtime_error("expected a JSON object");
-        for (auto const& [key, field] : defaults.items()) {
-            if (auto it = value.find(key); it != value.end()) {
-                requireConfigTypes(*it, field);
-            }
-        }
-    } else if (defaults.is_number_integer()) {
-        bool fits = false;
-        if (value.is_number_unsigned()) {
-            fits = value.get<Json::number_unsigned_t>() <= INT_MAX;
-        } else if (value.is_number_integer()) {
-            auto const n = value.get<Json::number_integer_t>();
-            fits = n >= INT_MIN && n <= INT_MAX;
-        }
-        if (!fits) throw std::runtime_error("expected a 32-bit integer");
-    } else if (value.type() != defaults.type()) {
-        throw std::runtime_error("unexpected JSON field type");
-    }
-}
 
 void sendLocalMessage(std::string const& message) {
     if (auto client = ll::service::getClientInstance()) {
@@ -89,8 +66,7 @@ private:
 
     std::shared_ptr<ll::mod::NativeMod> mSelf;
     std::filesystem::path               mConfigPath;
-    std::optional<std::string>          mLastConfig;
-    bool                                mLastConfigValid = false;
+    ConfigReloadTracker                 mReloadTracker;
 
     std::mutex                  mMutex;
     std::condition_variable_any mWorkerWake;
@@ -189,8 +165,7 @@ bool Mod::saveConfig(ConfigData const& config) {
         out.close();
         {
             std::lock_guard lock(mMutex);
-            mLastConfig      = serialized;
-            mLastConfigValid = true;
+            mReloadTracker.markSaved(serialized);
         }
         return true;
     } catch (std::exception const& error) {
@@ -216,22 +191,19 @@ bool Mod::reload(bool force) {
 
         {
             std::lock_guard lock(mMutex);
-            if (!force && mLastConfig == contents) return mLastConfigValid;
+            if (!force && mSaveRequested) return true;
+            if (auto cached = mReloadTracker.begin(contents, force)) {
+                return *cached;
+            }
         }
 
-        Json       defaults = ConfigData{};
-        auto const edited   = Json::parse(contents);
-        requireConfigTypes(edited, defaults);
-        defaults.update(edited, true);
-        auto config = defaults.get<ConfigData>();
-        sanitize(config);
+        auto config = parseConfigJson(contents);
 
         bool changed = force;
         {
             std::lock_guard lock(mMutex);
             if (!force && mSaveRequested) return true;
-            mLastConfig      = std::move(contents);
-            mLastConfigValid = true;
+            mReloadTracker.markValid();
             if (mConfig.enabled != config.enabled || mConfig.scalePercent != config.scalePercent
                 || mConfig.snapToInteger != config.snapToInteger) {
                 changed = true;
@@ -243,10 +215,6 @@ bool Mod::reload(bool force) {
         }
         return true;
     } catch (std::exception const& error) {
-        {
-            std::lock_guard lock(mMutex);
-            mLastConfigValid = false;
-        }
         mSelf->getLogger().warn("Unable to reload config.json: {}", error.what());
         return false;
     }
